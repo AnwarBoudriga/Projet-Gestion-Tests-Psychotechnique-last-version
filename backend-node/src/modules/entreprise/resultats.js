@@ -31,20 +31,27 @@ const fmtRow = (r) => ({
   soumisAt: r.soumis_at,
 });
 
-/** Validations manuelles faites par l'entreprise (journal d'activité): Map invitationId -> date. */
-async function lireValidations(ids) {
+/** Décisions prises par l'entreprise (journal d'activité): Map invitationId -> { decision, at }. */
+const ACTIONS = { CANDIDAT_VALIDE: 'valide', CANDIDAT_REFUSE: 'refuse' };
+
+async function lireDecisions(ids) {
   const map = new Map();
   if (!ids.length) return map;
   const [rows] = await db.query(
-    `SELECT entite_id, MAX(created_at) AS at FROM audit_logs
-     WHERE action = 'CANDIDAT_VALIDE' AND entite = 'invitation' AND entite_id IN (?)
-     GROUP BY entite_id`,
+    `SELECT entite_id, action, created_at AS at FROM audit_logs
+     WHERE action IN ('CANDIDAT_VALIDE', 'CANDIDAT_REFUSE') AND entite = 'invitation' AND entite_id IN (?)
+     ORDER BY created_at DESC`,
     [ids]
   );
-  for (const r of rows) map.set(r.entite_id, r.at);
+  for (const r of rows) if (!map.has(r.entite_id)) map.set(r.entite_id, { decision: ACTIONS[r.action], at: r.at });
   return map;
 }
-const champsValidation = (at) => ({ valide: at != null, valideLe: at || null });
+const champsDecision = (d) => ({
+  valide: !!d && d.decision === 'valide',
+  refuse: !!d && d.decision === 'refuse',
+  decision: d ? d.decision : null,
+  decisionLe: d ? d.at : null,
+});
 
 function filtre(req, q) {
   const where = ['entreprise_id = ?'];
@@ -61,12 +68,12 @@ router.get('/', validate(listSchema, 'query'), async (req, res) => {
   const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total FROM v_resultats_detail ${w}`, params);
   const [rows] = await db.query(`SELECT * FROM v_resultats_detail ${w} ORDER BY soumis_at DESC LIMIT ? OFFSET ?`, [...params, limit, (page - 1) * limit]);
   const risques = await proctoring.lireResumes(rows.map((r) => r.invitation_id));
-  const validations = await lireValidations(rows.map((r) => r.invitation_id));
+  const decisions = await lireDecisions(rows.map((r) => r.invitation_id));
   res.json({
     data: rows.map((r) => ({
       ...fmtRow(r),
       risque: risques.get(r.invitation_id) || null,
-      ...champsValidation(validations.get(r.invitation_id)),
+      ...champsDecision(decisions.get(r.invitation_id)),
     })),
     pagination: { page, limit, total: Number(total) },
   });
@@ -101,7 +108,7 @@ async function detail(entrepriseId, invitationId) {
   return {
     ...fmtRow(r),
     risque: await proctoring.lire(invitationId),
-    ...champsValidation((await lireValidations([invitationId])).get(invitationId)),
+    ...champsDecision((await lireDecisions([invitationId])).get(invitationId)),
     questions: qs.map((q) => ({
       position: q.position,
       enonce: q.enonce,
@@ -148,37 +155,64 @@ router.get('/:invitationId/risque', async (req, res) => {
   res.json({ ...rapport, source });
 });
 
-// POST /api/entreprise/resultats/:invitationId/valider
-// Validation MANUELLE par l'entreprise (après avoir consulté le score et le rapport de surveillance):
-// envoie l'email de félicitations au candidat. Rien n'est envoyé automatiquement.
-router.post('/:invitationId/valider', async (req, res) => {
-  const id = parseId(req.params.invitationId);
-  const [[r]] = await db.query(
-    'SELECT * FROM v_resultats_detail WHERE invitation_id = ? AND entreprise_id = ?',
-    [id, req.user.id]
-  );
-  if (!r) throw new AppError(404, 'Résultat introuvable.');
-  if ((await lireValidations([id])).get(id)) throw new AppError(409, 'Ce candidat a déjà été validé.');
-
-  const [[ent]] = await db.query('SELECT nom FROM entreprises WHERE id = ?', [req.user.id]);
-  const entreprise = ent ? ent.nom : 'L’entreprise';
-  const pct = Math.round(Number(r.pourcentage));
-
-  const envoye = await sendMail({
-    to: r.candidat_email,
-    subject: `Félicitations : votre candidature est validée (test « ${r.test_titre} »)`,
-    text:
+// POST /api/entreprise/resultats/:invitationId/valider  |  /refuser
+// Décision MANUELLE de l'entreprise (après avoir consulté le score et le rapport de surveillance):
+// envoie l'email correspondant au candidat. Rien n'est envoyé automatiquement.
+const DECISIONS = {
+  valider: {
+    action: 'CANDIDAT_VALIDE',
+    decision: 'valide',
+    sujet: (r) => `Félicitations : votre candidature est validée (test « ${r.test_titre} »)`,
+    texte: (r, entreprise, pct) =>
       `Bonjour ${r.candidat_nom},\n\n` +
       `Après examen de votre test « ${r.test_titre} » (score : ${r.score}/${r.score_max}, soit ${pct} %), ` +
       `${entreprise} a le plaisir de vous informer que votre candidature est validée.\n\n` +
       `${entreprise} vous contactera prochainement pour la suite du processus.\n\n` +
       `Cordialement,\nPsyTech Pro`,
-  });
-  if (!envoye) throw new AppError(502, 'L’email n’a pas pu être envoyé. Le candidat n’a pas été validé, réessayez dans un instant.');
+  },
+  refuser: {
+    action: 'CANDIDAT_REFUSE',
+    decision: 'refuse',
+    sujet: (r) => `Votre candidature : suite donnée au test « ${r.test_titre} »`,
+    texte: (r, entreprise) =>
+      `Bonjour ${r.candidat_nom},\n\n` +
+      `Nous vous remercions d'avoir passé le test « ${r.test_titre} » pour ${entreprise}.\n\n` +
+      `Après examen de votre dossier, nous sommes au regret de vous informer que votre candidature ` +
+      `n'a pas été retenue pour la suite du processus.\n\n` +
+      `Nous vous remercions de l'intérêt que vous portez à ${entreprise} et vous souhaitons plein succès ` +
+      `dans vos démarches.\n\n` +
+      `Cordialement,\nPsyTech Pro`,
+  },
+};
 
-  await logAction(req, { action: 'CANDIDAT_VALIDE', entite: 'invitation', entiteId: id, details: { email: r.candidat_email } });
-  res.json({ ok: true, valide: true, valideLe: new Date().toISOString(), emailEnvoye: true });
-});
+for (const [chemin, cfg] of Object.entries(DECISIONS)) {
+  router.post(`/:invitationId/${chemin}`, async (req, res) => {
+    const id = parseId(req.params.invitationId);
+    const [[r]] = await db.query(
+      'SELECT * FROM v_resultats_detail WHERE invitation_id = ? AND entreprise_id = ?',
+      [id, req.user.id]
+    );
+    if (!r) throw new AppError(404, 'Résultat introuvable.');
+    const deja = (await lireDecisions([id])).get(id);
+    if (deja) {
+      throw new AppError(409, `Une décision a déjà été envoyée à ce candidat (${deja.decision === 'valide' ? 'validé' : 'refusé'}).`);
+    }
+
+    const [[ent]] = await db.query('SELECT nom FROM entreprises WHERE id = ?', [req.user.id]);
+    const entreprise = ent ? ent.nom : 'L’entreprise';
+    const pct = Math.round(Number(r.pourcentage));
+
+    const envoye = await sendMail({
+      to: r.candidat_email,
+      subject: cfg.sujet(r),
+      text: cfg.texte(r, entreprise, pct),
+    });
+    if (!envoye) throw new AppError(502, 'L’email n’a pas pu être envoyé. Aucune décision n’a été enregistrée, réessayez dans un instant.');
+
+    await logAction(req, { action: cfg.action, entite: 'invitation', entiteId: id, details: { email: r.candidat_email } });
+    res.json({ ok: true, ...champsDecision({ decision: cfg.decision, at: new Date().toISOString() }), emailEnvoye: true });
+  });
+}
 
 // GET /api/entreprise/resultats/:invitationId/export.csv
 router.get('/:invitationId/export.csv', async (req, res) => {
