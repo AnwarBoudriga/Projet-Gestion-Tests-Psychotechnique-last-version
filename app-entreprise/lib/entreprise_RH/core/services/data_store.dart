@@ -120,8 +120,8 @@ class DataStore extends ChangeNotifier {
   }
 
   List<Map<String, dynamic>> _list(dynamic data) => [
-        for (final e in (data['data'] as List)) Map<String, dynamic>.from(e as Map),
-      ];
+    for (final e in (data['data'] as List)) Map<String, dynamic>.from(e as Map),
+  ];
 
   // ---------------- Tableau de bord ----------------
   Future<void> loadDashboard() async {
@@ -178,22 +178,22 @@ class DataStore extends ChangeNotifier {
       });
 
   Future<TestModel> duplicateTest(String id) => _mutate(() async {
-        final d = await _api.post('/entreprise/tests/$id/dupliquer');
-        final copy = TestModel.fromJson(Map<String, dynamic>.from(d as Map));
-        await loadTests();
-        await selectTest(copy.id);
-        return copy;
-      });
+    final d = await _api.post('/entreprise/tests/$id/dupliquer');
+    final copy = TestModel.fromJson(Map<String, dynamic>.from(d as Map));
+    await loadTests();
+    await selectTest(copy.id);
+    return copy;
+  });
 
   Future<void> publishTest(String id) => _mutate(() async {
-        await _api.patch('/entreprise/tests/$id/publier');
-        await loadTests();
-      });
+    await _api.patch('/entreprise/tests/$id/publier');
+    await loadTests();
+  });
 
   Future<void> unpublishTest(String id) => _mutate(() async {
-        await _api.patch('/entreprise/tests/$id/depublier');
-        await loadTests();
-      });
+    await _api.patch('/entreprise/tests/$id/depublier');
+    await loadTests();
+  });
 
   // ---------------- Questions ----------------
   void _setQuestions(dynamic d, String testId) {
@@ -277,25 +277,25 @@ class DataStore extends ChangeNotifier {
       });
 
   Future<void> updateQuestion(QuestionModel q) => _mutate(() async {
-        final d = await _api.put(
-            '/entreprise/tests/${q.testId}/questions/${q.id}',
-            body: q.toPayload());
-        await _afterQuestionChange(d, q.testId);
-      });
+    final d = await _api.put(
+        '/entreprise/tests/${q.testId}/questions/${q.id}',
+        body: q.toPayload());
+    await _afterQuestionChange(d, q.testId);
+  });
 
   /// Retire la question du test (et la supprime si elle appartient à l'entreprise).
   Future<void> deleteQuestion(QuestionModel q) => _mutate(() async {
-        final d = await _api
-            .delete('/entreprise/tests/${q.testId}/questions/${q.id}');
-        await _afterQuestionChange(d, q.testId);
-      });
+    final d = await _api
+        .delete('/entreprise/tests/${q.testId}/questions/${q.id}');
+    await _afterQuestionChange(d, q.testId);
+  });
 
   /// [delta] = -1 (monter) ou +1 (descendre).
   Future<void> moveQuestion(QuestionModel q, int delta) => _mutate(() async {
-        final d = await _api.post(
-            '/entreprise/tests/${q.testId}/questions/${q.id}/${delta < 0 ? 'monter' : 'descendre'}');
-        if (q.testId == _selectedTestId) _setQuestions(d, q.testId);
-      });
+    final d = await _api.post(
+        '/entreprise/tests/${q.testId}/questions/${q.id}/${delta < 0 ? 'monter' : 'descendre'}');
+    if (q.testId == _selectedTestId) _setQuestions(d, q.testId);
+  });
 
   Future<void> addFromBank(String testId, Iterable<String> bankIds) =>
       _mutate(() async {
@@ -380,10 +380,24 @@ class DataStore extends ChangeNotifier {
     return detail;
   }
 
+  /// Valide le candidat: le serveur lui envoie l'email de félicitations, puis on recharge le détail.
+  Future<void> validateCandidate(String invitationId) async {
+    await _api.post('/entreprise/resultats/$invitationId/valider',
+        timeout: const Duration(seconds: 45));
+    await loadResultDetail(invitationId);
+  }
+
+  /// Refuse le candidat: le serveur lui envoie l'email de refus, puis on recharge le détail.
+  Future<void> refuseCandidate(String invitationId) async {
+    await _api.post('/entreprise/resultats/$invitationId/refuser',
+        timeout: const Duration(seconds: 45));
+    await loadResultDetail(invitationId);
+  }
+
   /// Télécharge l'export (format = 'csv' ou 'pdf'). Retourne le fichier enregistré.
   Future<String> exportResult(String invitationId, String format) async {
     final bytes =
-        await _api.getBytes('/entreprise/resultats/$invitationId/export.$format');
+    await _api.getBytes('/entreprise/resultats/$invitationId/export.$format');
     return saveFile(
       'resultat-$invitationId.$format',
       bytes,

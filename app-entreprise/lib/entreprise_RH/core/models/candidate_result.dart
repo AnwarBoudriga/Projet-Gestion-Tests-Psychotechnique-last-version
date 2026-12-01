@@ -36,10 +36,10 @@ class RiskAlert {
   const RiskAlert({required this.regle, required this.detail, required this.points});
 
   factory RiskAlert.fromJson(Map<String, dynamic> j) => RiskAlert(
-        regle: '${j['regle'] ?? ''}',
-        detail: '${j['detail'] ?? ''}',
-        points: (j['points'] as num?)?.toInt() ?? 0,
-      );
+    regle: '${j['regle'] ?? ''}',
+    detail: '${j['detail'] ?? ''}',
+    points: (j['points'] as num?)?.toInt() ?? 0,
+  );
 
   final String regle;
   final String detail;
@@ -58,15 +58,15 @@ class RiskInfo {
 
   /// API: `risque` dans /resultats (résumé) ou /resultats/:id (détail avec alertes).
   factory RiskInfo.fromJson(Map<String, dynamic> j) => RiskInfo(
-        score: (j['scoreRisque'] as num?)?.toInt() ?? 0,
-        niveau: '${j['niveau'] ?? 'FAIBLE'}',
-        alertes: [
-          for (final a in (j['alertes'] as List? ?? const []))
-            RiskAlert.fromJson(Map<String, dynamic>.from(a as Map)),
-        ],
-        paysDepart: j['paysDepart'] as String?,
-        paysFin: j['paysFin'] as String?,
-      );
+    score: (j['scoreRisque'] as num?)?.toInt() ?? 0,
+    niveau: '${j['niveau'] ?? 'FAIBLE'}',
+    alertes: [
+      for (final a in (j['alertes'] as List? ?? const []))
+        RiskAlert.fromJson(Map<String, dynamic>.from(a as Map)),
+    ],
+    paysDepart: j['paysDepart'] as String?,
+    paysFin: j['paysFin'] as String?,
+  );
 
   final int score;
 
@@ -89,26 +89,30 @@ class CandidateResult {
     required this.passed,
     this.lines = const [],
     this.risk,
+    this.validated = false,
+    this.refused = false,
   });
 
   /// API: GET /api/entreprise/resultats (liste) ou /resultats/:invitationId (détail + questions).
   factory CandidateResult.fromJson(Map<String, dynamic> j) => CandidateResult(
-        invitationId: '${j['invitationId']}',
-        candidate: '${j['candidat'] ?? ''}',
-        email: '${j['email'] ?? ''}',
-        testTitle: '${j['test'] ?? ''}',
-        score: (j['score'] as num?)?.toInt() ?? 0,
-        total: (j['scoreMax'] as num?)?.toInt() ?? 0,
-        percent: (j['pourcentage'] as num?)?.toDouble() ?? 0,
-        passed: j['reussi'] == true,
-        risk: j['risque'] is Map
-            ? RiskInfo.fromJson(Map<String, dynamic>.from(j['risque'] as Map))
-            : null,
-        lines: [
-          for (final q in (j['questions'] as List? ?? const []))
-            ResultLine.fromJson(Map<String, dynamic>.from(q as Map)),
-        ],
-      );
+    invitationId: '${j['invitationId']}',
+    candidate: '${j['candidat'] ?? ''}',
+    email: '${j['email'] ?? ''}',
+    testTitle: '${j['test'] ?? ''}',
+    score: (j['score'] as num?)?.toInt() ?? 0,
+    total: (j['scoreMax'] as num?)?.toInt() ?? 0,
+    percent: (j['pourcentage'] as num?)?.toDouble() ?? 0,
+    passed: j['reussi'] == true,
+    validated: j['valide'] == true,
+    refused: j['refuse'] == true,
+    risk: j['risque'] is Map
+        ? RiskInfo.fromJson(Map<String, dynamic>.from(j['risque'] as Map))
+        : null,
+    lines: [
+      for (final q in (j['questions'] as List? ?? const []))
+        ResultLine.fromJson(Map<String, dynamic>.from(q as Map)),
+    ],
+  );
 
   final String invitationId;
   final String candidate;
@@ -124,4 +128,8 @@ class CandidateResult {
 
   /// Surveillance : null si aucune donnée (service arrêté ou candidat non surveillé).
   final RiskInfo? risk;
+
+  /// Décision manuelle de l'entreprise (un email a été envoyé au candidat).
+  final bool validated;
+  final bool refused;
 }
